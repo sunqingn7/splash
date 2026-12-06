@@ -7,7 +7,7 @@
 namespace splash {
 
 // The GPU classes kernel policy tells apart, by how a core runs matrix
-// operations: Apple9 (family 9: M3, M4) on the FP32 pipe; Apple10 (family 10:
+// operations: Apple9 (family 8 and 9: M2, M3, M4) on the FP32 pipe; Apple10 (family 10:
 // M5) on a per-core neural accelerator; Apple11 (family 11 and later: M6)
 // likewise, its accelerator no faster on 16 rows than on 8 from 4.5 bits per
 // weight. Startup refuses families below 9 (validationError).
@@ -24,7 +24,7 @@ struct DeviceCapabilities {
     uint32_t macosMinor = 0;
     uint32_t macosPatch = 0;
     // Highest supported MTLGPUFamilyAppleN.
-    static constexpr uint32_t kMinimumAppleGpuFamily = 9;
+    static constexpr uint32_t kMinimumAppleGpuFamily = 8;
     uint32_t appleGpuFamily = 0;
     // IORegistry gpu-core-count; zero means unavailable. plannedGpuCores
     // substitutes kAssumedGpuCores for kernel policy. Keep the missing value
