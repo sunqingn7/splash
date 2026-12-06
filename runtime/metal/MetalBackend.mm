@@ -1456,8 +1456,13 @@ struct MetalBackend::Impl {
                         pipelines.find(PipelineKeyView{item.source->pipelineName, item.source->constants})->second;
         }
         for (const PreparedDispatch &item : dispatches)
-            if (item.threadCount > item.pipeline.maxTotalThreadsPerThreadgroup)
-                throw MetalBackendError("threadsPerThreadgroup exceeds pipeline capability");
+            if (item.threadCount > item.pipeline.maxTotalThreadsPerThreadgroup) {
+                std::ostringstream message;
+                message << "threadsPerThreadgroup exceeds pipeline capability: "
+                        << item.source->pipelineName << " needs " << item.threadCount
+                        << ", pipeline allows " << item.pipeline.maxTotalThreadsPerThreadgroup;
+                throw MetalBackendError(message.str());
+            }
     }
 
     // Creates the pipelines of `keys`, none of them cached, together
