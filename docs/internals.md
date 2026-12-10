@@ -719,13 +719,13 @@ Three pieces choose every kernel configuration, and nothing else in the
 engine or the models branches on the GPU:
 
 - `DeviceCapabilities` (`runtime/metal/DeviceCapabilities.hpp`) describes the
-  device: its class (`gpuClass()`: Apple9, family 9, whose matrix operations
-  share the FP32 pipe; Apple10, family 10, a neural accelerator per core;
-  Apple11, family 11 and later, which takes Apple10's rows but for one lane's
-  16-row tile from four and a half bits, so what this page says of Apple10
-  holds for it unless it names Apple11) and the cores kernel policy plans for
-  (`plannedGpuCores()`, the reported count or 32 when IORegistry reports none,
-  a fallback rather than a calibrated optimum).
+  device: its class (`gpuClass()`: Apple9, families 8 and 9, whose matrix
+  operations share the FP32 pipe; Apple10, family 10, a neural accelerator per
+  core; Apple11, family 11 and later, which takes Apple10's rows but for one
+  lane's 16-row tile from four and a half bits, so what this page says of
+  Apple10 holds for it unless it names Apple11) and the cores kernel policy
+  plans for (`plannedGpuCores()`, the reported count or 32 when IORegistry
+  reports none, a fallback rather than a calibrated optimum).
 - `KernelCalibration` (`runtime/ops/KernelCalibration.hpp`) holds every
   measured constant of selection as data, one row per class and, where a
   measurement says so, per core range (`KernelCalibration::of`, the one place

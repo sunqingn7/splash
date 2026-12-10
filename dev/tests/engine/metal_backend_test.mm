@@ -787,8 +787,10 @@ void preparedPipelinesCompileAhead(const std::string &metallibPath) {
             "submitting a prepared dispatch compiled its pipeline again");
     ComputeDispatch oversized = dispatch;
     oversized.threadsPerThreadgroup = {4096, 1, 1};
+    // The rejection names the pipeline and the limit its dispatch broke.
     rejects([&] { backend.preparePipelines({&oversized, 1}); },
-            "threadsPerThreadgroup exceeds pipeline capability",
+            "threadsPerThreadgroup exceeds pipeline capability: test_add_u32 "
+            "needs 4096, pipeline allows",
             "a dispatch past its pipeline's thread limit was prepared");
     ComputeDispatch missing = dispatch;
     missing.pipelineName = "does_not_exist";
@@ -3308,8 +3310,9 @@ void run(const std::string &metallibPath) {
             "recommended working set capability is missing");
     require(capabilities.maxBufferLengthBytes > 0,
             "maximum buffer length capability is missing");
-    require(capabilities.appleGpuFamily >= 9,
-            "Apple GPU family capability is missing");
+    require(capabilities.appleGpuFamily >=
+                splash::DeviceCapabilities::kMinimumAppleGpuFamily,
+            "Apple GPU family capability is below the supported floor");
     require(capabilities.maxThreadgroupMemoryBytes >= 32 * 1024,
             "threadgroup memory capability is insufficient");
     require(capabilities.maxThreadgroupWidth >= 1024,
