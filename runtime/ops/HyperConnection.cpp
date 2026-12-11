@@ -1,6 +1,7 @@
 #include "ops/HyperConnection.hpp"
 
 #include "metal/abi/HyperConnection.h"
+#include "metal/DeviceCapabilities.hpp"
 #include "ops/BufferExtent.hpp"
 
 #include <stdexcept>
@@ -44,6 +45,13 @@ std::string hyperNormKernel(bool quarters, uint32_t hidden, bool combines) {
          (quarters ? "quarters_" : "loaded_") + std::to_string(hidden);
 }
 
+bool hyperQuartersKernelFits(const DeviceCapabilities &device, uint32_t hidden) {
+  // Family 8's 2560-wide quarters pipeline allows 896 of the 1024 threads the
+  // kernel is dispatched with; family 9 and later allow 1024. The 2048-wide
+  // kernel needs no more registers than family 8 allows.
+  return device.appleGpuFamily >= 9 || hidden != 2560;
+}
+
 void HyperConnection::addInit(metal::CommandGraph &graph, metal::MetalBuffer embedding, metal::MetalBuffer streams,
                               HyperShape shape, uint32_t rows) {
   requireShape(shape);
@@ -55,7 +63,7 @@ void HyperConnection::addInit(metal::CommandGraph &graph, metal::MetalBuffer emb
 
 void HyperConnection::addNorm(metal::CommandGraph &graph, metal::MetalBuffer streams, const NormWeights &norm,
                               metal::MetalBuffer inject, metal::MetalBuffer normalized, metal::MetalBuffer weights,
-                              HyperShape shape, uint32_t rows, metal::MetalBuffer branch) {
+                              HyperShape shape, uint32_t rows, metal::MetalBuffer branch, bool quartersKernel) {
   requireShape(shape);
   if (shape.streams != HYPER_CONNECTION_MAXIMUM_STREAMS || !hyper_connection_norm_compiled(shape.hidden))
     throw std::invalid_argument("no hyper-connection norm kernel for the shape");
@@ -77,7 +85,7 @@ void HyperConnection::addNorm(metal::CommandGraph &graph, metal::MetalBuffer str
                                            combines ? branch : norm.buffer};
   // An injecting mix of decode's few rows runs a threadgroup of a quarter per
   // stream each, the rest one of kThreads (kernels/shared/hyper_connection.metal).
-  const bool quarters = injects && rows <= HYPER_CONNECTION_NORM_QUARTER_ROWS;
+  const bool quarters = quartersKernel && injects && rows <= HYPER_CONNECTION_NORM_QUARTER_ROWS;
   graph.add(hyperNormKernel(quarters, shape.hidden, combines), std::move(bindings),
             hyperParams(shape, rows, injects), {rows, 1, 1},
             {quarters ? HYPER_CONNECTION_NORM_QUARTER_THREADS : kThreads, 1, 1});

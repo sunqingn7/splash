@@ -16,6 +16,10 @@
 #include <cstdint>
 #include <string>
 
+namespace splash {
+struct DeviceCapabilities;
+}
+
 namespace splash::ops {
 
 // `streams` streams of `hidden` values per row, and a mix's low rank.
@@ -31,6 +35,12 @@ struct HyperShape final {
 // of the pair that first combines a block's output into the streams or the
 // other.
 [[nodiscard]] std::string hyperNormKernel(bool quarters, uint32_t hidden, bool combines = false);
+
+// Whether the device can dispatch the quarters kernel for `hidden` values per
+// stream: its threadgroup of 4 streams' rows holds 1024 threads. Family 8's
+// 2560-wide pipeline allows 896, so Qwen4-35B's mix runs the loaded kernel
+// there; family 9 and later allow all 1024.
+[[nodiscard]] bool hyperQuartersKernelFits(const DeviceCapabilities &device, uint32_t hidden);
 
 // A looped Qwen4's entry into a pass after the first
 // (kernels/shared/loop_adapter.metal): `streams` the pass before's exit,
@@ -53,10 +63,13 @@ struct HyperConnection final {
   // (hyper_connection_norm_compiled). With `branch`, the streams first take
   // the block output `branch` by the injection weights `weights` holds, as
   // addCombine adds it, in the same dispatch. A register-tile projection
-  // reading the output prepares its own table.
+  // reading the output prepares its own table. `quartersKernel` false keeps
+  // the mix on the loaded kernel, which a device whose quarters kernel does
+  // not fit its threadgroup limit takes (hyperQuartersKernelFits).
   static void addNorm(metal::CommandGraph &graph, metal::MetalBuffer streams, const NormWeights &norm,
                       metal::MetalBuffer inject, metal::MetalBuffer normalized, metal::MetalBuffer weights,
-                      HyperShape shape, uint32_t rows, metal::MetalBuffer branch = {});
+                      HyperShape shape, uint32_t rows, metal::MetalBuffer branch = {},
+                      bool quartersKernel = true);
   // silu(low / streams) in place or, with a table layout, into the table
   // alone, leaving `low` as it was: a mix's low step, where its down
   // projection does not apply it (LinearEpilogue::HyperLow).

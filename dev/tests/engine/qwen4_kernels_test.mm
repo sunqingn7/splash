@@ -189,7 +189,8 @@ void hyperTest(MetalBackend &backend, uint32_t hidden, uint32_t rank) {
               weights = scratch(backend, rows * streams * 4);
   const NormWeights nw{upload(backend, normPlus), true};
   CommandGraph graph;
-  ops::HyperConnection::addNorm(graph, xs, nw, upload(backend, inject), normalized, weights, shape, rows);
+  ops::HyperConnection::addNorm(graph, xs, nw, upload(backend, inject), normalized, weights, shape, rows,
+                                MetalBuffer{}, ops::hyperQuartersKernelFits(backend.capabilities(), hidden));
   run(backend, graph);
   const auto gotN = download<uint16_t>(normalized, rows * width);
   const auto gotW = download<float>(weights, rows * streams);
@@ -304,7 +305,8 @@ void hyperTableTest(MetalBackend &backend) {
   const MetalBuffer xs = upload(backend, x), inject = upload(backend, randoms(rng, streams * width, 0.02f));
   MetalBuffer normalized = zeroed(rows * width * 2), weights = zeroed(rows * streams * 4);
   CommandGraph norm;
-  ops::HyperConnection::addNorm(norm, xs, nw, inject, normalized, weights, shape, rows);
+  ops::HyperConnection::addNorm(norm, xs, nw, inject, normalized, weights, shape, rows, MetalBuffer{},
+                                ops::hyperQuartersKernelFits(backend.capabilities(), hidden));
   run(backend, norm);
 
   const std::vector<uint16_t> low = bf16s(randoms(rng, rows * rank, 2.0f));
@@ -360,6 +362,12 @@ void hyperNormKernelsTest(MetalBackend &backend, bool exact, uint32_t hidden) {
     std::memset(buffer.contents(), 0, bytes);
     return buffer;
   };
+  // Family 8 cannot dispatch the 2560-wide quarters kernel (hyperQuartersKernelFits):
+  // the loaded one carries that width alone, checked against the CPU reference
+  // by hyperTest.
+  const bool quartersFits = ops::hyperQuartersKernelFits(backend.capabilities(), hidden);
+  if (!quartersFits)
+    std::cout << "  the " << hidden << "-wide quarters kernel does not fit this device; the loaded kernel alone\n";
   bool okKernels = true, okPlain = true;
   for (const uint32_t rows : {1u, 3u, 8u, 16u, 24u, 32u, 64u, 65u, 128u, 136u, 256u, 512u}) {
     // addNorm's kernel, and the other one on the same rows.
@@ -371,22 +379,28 @@ void hyperNormKernelsTest(MetalBackend &backend, bool exact, uint32_t hidden) {
     MetalBuffer normalizedOther = zeroed(rows * width * 2), weightsOther = zeroed(rows * streams * 4);
     MetalBuffer normalizedPlain = zeroed(rows * width * 2);
     CommandGraph graph;
-    ops::HyperConnection::addNorm(graph, xs, nw, inject, normalized, weights, shape, rows);
-    graph.add(other, {xs, nw.buffer, inject, normalizedOther, weightsOther, nw.buffer}, params, {rows, 1, 1},
-              {otherThreads, 1, 1});
-    ops::HyperConnection::addNorm(graph, xs, nw, MetalBuffer{}, normalizedPlain, MetalBuffer{}, shape, rows);
+    ops::HyperConnection::addNorm(graph, xs, nw, inject, normalized, weights, shape, rows,
+                                  MetalBuffer{}, quartersFits);
+    if (quartersFits)
+      graph.add(other, {xs, nw.buffer, inject, normalizedOther, weightsOther, nw.buffer}, params, {rows, 1, 1},
+                {otherThreads, 1, 1});
+    ops::HyperConnection::addNorm(graph, xs, nw, MetalBuffer{}, normalizedPlain, MetalBuffer{}, shape, rows,
+                                  MetalBuffer{}, quartersFits);
     run(backend, graph);
     const uint64_t rowBytes = uint64_t{rows} * width * 2, weightBytes = uint64_t{rows} * streams * 4;
-    const bool kernels = same(normalized, normalizedOther, rowBytes) && same(weights, weightsOther, weightBytes, true);
-    okKernels &= kernels;
-    if (!kernels) std::cout << "  the kernels differ at " << rows << " rows\n";
+    if (quartersFits) {
+      const bool kernels = same(normalized, normalizedOther, rowBytes) && same(weights, weightsOther, weightBytes, true);
+      okKernels &= kernels;
+      if (!kernels) std::cout << "  the kernels differ at " << rows << " rows\n";
+    }
     const bool plain = same(normalizedPlain, normalized, rowBytes);
     okPlain &= plain;
     if (!plain) std::cout << "  a mix without injection differs at " << rows << " rows\n";
   }
   const std::string how = exact ? "bit for bit" : "close to (instrumented)";
   const std::string at = " at hidden " + std::to_string(hidden);
-  check(okKernels, "hyper norm: the quarters and loaded kernels' output and weights " + how + at);
+  if (quartersFits)
+    check(okKernels, "hyper norm: the quarters and loaded kernels' output and weights " + how + at);
   check(okPlain, "hyper norm without injection: normalized rows " + how + " the injecting mix's" + at);
 }
 
@@ -422,6 +436,11 @@ void hyperCombineNormTest(MetalBackend &backend, bool exact, uint32_t hidden) {
     std::memset(buffer.contents(), 0, bytes);
     return buffer;
   };
+  // Family 8 cannot dispatch the 2560-wide quarters kernel; the loaded one
+  // carries that width alone (hyperQuartersKernelFits).
+  const bool quartersFits = ops::hyperQuartersKernelFits(backend.capabilities(), hidden);
+  if (!quartersFits)
+    std::cout << "  the " << hidden << "-wide quarters kernel does not fit this device; the loaded kernel alone\n";
   bool ok = true;
   for (const uint32_t rows : {1u, 2u, 3u, 5u, 8u, 13u, 16u, 24u, 32u, 40u, 48u, 63u, 64u, 65u, 128u, 512u})
     for (const bool injects : {true, false}) {
@@ -438,16 +457,18 @@ void hyperCombineNormTest(MetalBackend &backend, bool exact, uint32_t hidden) {
       CommandGraph graph;
       ops::HyperConnection::addCombine(graph, state[0], branches, weights[0], shape, rows);
       ops::HyperConnection::addNorm(graph, state[0], nw, injection, normalized[0], injects ? weights[0] : MetalBuffer{},
-                                    shape, rows);
-      ops::HyperConnection::addNorm(graph, state[1], nw, injection, normalized[1], weights[1], shape, rows, branches);
+                                    shape, rows, MetalBuffer{}, quartersFits);
+      ops::HyperConnection::addNorm(graph, state[1], nw, injection, normalized[1], weights[1], shape, rows, branches,
+                                    quartersFits);
       const bool quarters = injects && rows <= HYPER_CONNECTION_NORM_QUARTER_ROWS;
-      if (injects)
+      const bool otherRuns = injects && quartersFits;
+      if (otherRuns)
         graph.add(ops::hyperNormKernel(!quarters, hidden, true),
                   {state[2], nw.buffer, inject, normalized[2], weights[2], branches},
                   HyperConnectionParams{rows, hidden, streams, rank, 1}, {rows, 1, 1},
                   {quarters ? HYPER_CONNECTION_ROW_THREADS : HYPER_CONNECTION_NORM_QUARTER_THREADS, 1, 1});
       run(backend, graph);
-      for (uint32_t copy = 1; copy < (injects ? 3u : 2u); ++copy) {
+      for (uint32_t copy = 1; copy < (otherRuns ? 3u : 2u); ++copy) {
         const bool same = sameValues(exact, state[0], state[copy], streamBytes, true) &&
                           sameValues(exact, normalized[0], normalized[copy], rowBytes) &&
                           sameValues(exact, weights[0], weights[copy], weightBytes, true);
@@ -2399,7 +2420,8 @@ void hyperExtentsTest(MetalBackend &backend) {
                                        {4, weightBytes, 4, "hyper-connection weight"}},
                                [&](CommandGraph &graph, const Buffers &b) {
                                  ops::HyperConnection::addNorm(graph, b[0], {b[1], true}, b[2], b[3], b[4], shape,
-                                                               rows);
+                                                               rows, MetalBuffer{},
+                                                               ops::hyperQuartersKernelFits(backend.capabilities(), hidden));
                                });
   splash::test::requireExtents(backend,
                                Extents{{0, streamBytes, 4, "hyper-connection streams"},
@@ -2410,7 +2432,8 @@ void hyperExtentsTest(MetalBackend &backend) {
                                        {5, hiddenBytes, 2, "hyper-connection branch"}},
                                [&](CommandGraph &graph, const Buffers &b) {
                                  ops::HyperConnection::addNorm(graph, b[0], {b[1], true}, b[2], b[3], b[4], shape,
-                                                               rows, b[5]);
+                                                               rows, b[5],
+                                                               ops::hyperQuartersKernelFits(backend.capabilities(), hidden));
                                });
   splash::test::requireExtents(backend, Extents{{0, uint64_t{rows} * rank * 2, 2, "hyper-connection low"}},
                                [&](CommandGraph &graph, const Buffers &b) {
