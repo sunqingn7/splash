@@ -54,7 +54,10 @@ pair and the combine and norm it stands for, and a down projection's low-step
 epilogue and the low step apart, which only an uninstrumented run of
 the production metallib on the release GPU and toolchain shows
 (`build/engine-tests/qwen4-kernels build/splash.metallib bitwise`, which
-`make test-engine-metal` runs). Shader validation is a separate bounds and
+`make test-engine-metal` runs). Family 8's 2560-wide quarters kernel asks for
+1024 threads where its pipeline allows 896, so the loaded kernel runs that
+width alone there (`ops::hyperQuartersKernelFits`); the cross-kernel check
+runs only where both kernels do. Shader validation is a separate bounds and
 numerical-closeness gate; it does not establish bitwise equality of
 production code. Before release,
 compare full-model greedy outputs at the same prompts, cached prefixes and
@@ -1440,7 +1443,10 @@ its query head's gate in its packed row, of one without as it is, at its packed 
 prefill's last layer each sequence's last row alone as row s; and where the out-projection reads
 a table (`…_table16`), the table and its sums too. No attention row is staged, and no gate runs.
 The RoPE tables are of the target geometry's pairs (`rope_build_tables`, or
-`rope_build_tables_p64` for 64; a decode cycle's `rope_build_tree_tables*`). `make test-engine-metal`
+`rope_build_tables_p64` for 64; a decode cycle's `rope_build_tree_tables*`).
+They build their sines and cosines with `precise::`: the default trig's
+single-precision argument reduction loses accuracy as positions grow (family 8
+read 0.04 at the 1M-token ceiling against the tables' 1e-6). `make test-engine-metal`
 runs `attention-variants`, every
 variant through the production encoders against fp64, and
 `make benchmark-attention-sweep ATTENTION_SWEEP_ARGS='--shapes flint-window,flint-full'` times

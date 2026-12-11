@@ -12,5 +12,9 @@ using namespace metal;
 inline float2 target_rope_pair(uint3 position, device const float *inverse_frequencies, uint pair,
                                float scale) {
   const float angle = float(position[pair % 3]) * inverse_frequencies[pair];
-  return float2(cos(angle), sin(angle)) * scale;
+  // precise: the default trig reduces its argument in single precision, and
+  // the error grows with the angle (family 8: 1.3e-4 at 4097, 0.04 at the
+  // 1M-token ceiling), past the 1e-6 the tables need. A row's pairs are few
+  // next to the pass they feed.
+  return float2(precise::cos(angle), precise::sin(angle)) * scale;
 }
